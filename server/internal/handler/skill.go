@@ -1289,15 +1289,22 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 			return nil, fmt.Errorf("clawhub import: fetching version %s of %s: %w", latestVersion, slug, err)
 		}
 		defer vResp.Body.Close()
-		if vResp.StatusCode != http.StatusOK {
+		switch {
+		case vResp.StatusCode == http.StatusOK:
+			var vDetail clawhubVersionDetailResponse
+			if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err != nil {
+				return nil, fmt.Errorf("failed to parse ClawHub version response")
+			}
+			for _, f := range vDetail.Version.Files {
+				filePaths = append(filePaths, f.Path)
+			}
+		case customRegistry && vResp.StatusCode >= 400 && vResp.StatusCode < 500:
+			// Self-hosted ClawHub-compatible registries (e.g. SkillHub) may not
+			// serve the per-version file list; leave filePaths empty so the
+			// whole-bundle ZIP fallback below takes over.
+			slog.Info("clawhub import: custom registry has no version file list, using bundle fallback", "slug", slug, "status", vResp.StatusCode)
+		default:
 			return nil, fmt.Errorf("ClawHub returned status %d for version %s of %s", vResp.StatusCode, latestVersion, slug)
-		}
-		var vDetail clawhubVersionDetailResponse
-		if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err != nil {
-			return nil, fmt.Errorf("failed to parse ClawHub version response")
-		}
-		for _, f := range vDetail.Version.Files {
-			filePaths = append(filePaths, f.Path)
 		}
 	}
 
